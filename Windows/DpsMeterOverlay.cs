@@ -11,11 +11,16 @@ namespace IINACTNativeOverlay.Windows;
 internal sealed class DpsMeterOverlay : IDisposable
 {
     private const string WindowName = "IINACT Native DPS Meter##IINACTNativeOverlay";
-    private const float MinWidth = 300f;
-    private const float DefaultWidth = 390f;
+    private const float MinWidth = 350f;
+    private const float DefaultWidth = 450f;
+    private const float TabTopOffset = 78f;
+    private const float TabHeight = 24f;
+    private const float HeaderHeightWithTabs = 128f;
+    private const float HeaderHeightWithoutTabs = 90f;
 
     private static readonly Vector4 PanelTop = new(0.055f, 0.068f, 0.078f, 0.94f);
     private static readonly Vector4 PanelBorder = new(0.45f, 0.55f, 0.64f, 0.26f);
+    private static readonly Vector4 HeaderBg = new(0.075f, 0.090f, 0.105f, 0.72f);
     private static readonly Vector4 RowBg = new(0.12f, 0.145f, 0.165f, 0.48f);
     private static readonly Vector4 RowAltBg = new(0.10f, 0.118f, 0.135f, 0.38f);
     private static readonly Vector4 BarBg = new(0.02f, 0.025f, 0.030f, 0.62f);
@@ -26,6 +31,7 @@ internal sealed class DpsMeterOverlay : IDisposable
     private static readonly Vector4 LiveGreen = new(0.32f, 0.86f, 0.53f, 1.00f);
     private static readonly Vector4 EndedGrey = new(0.52f, 0.58f, 0.62f, 1.00f);
     private static readonly Vector4 DeathRed = new(0.95f, 0.36f, 0.34f, 1.00f);
+    private static readonly Vector4 PlayerGold = new(1.00f, 0.78f, 0.28f, 0.95f);
     private static readonly Vector2 ClassIconGridSize = new(11, 6);
 
     private static readonly IReadOnlyDictionary<uint, Vector4> JobBarColors = new Dictionary<uint, Vector4>
@@ -58,6 +64,15 @@ internal sealed class DpsMeterOverlay : IDisposable
         [39] = new(8, 2), [40] = new(9, 2), [41] = new(3, 5), [42] = new(4, 5),
     };
 
+    private static readonly IReadOnlyDictionary<string, uint> JobAbbreviations = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["GLA"] = 1, ["PGL"] = 2, ["MRD"] = 3, ["LNC"] = 4, ["ARC"] = 5, ["CNJ"] = 6, ["THM"] = 7,
+        ["PLD"] = 19, ["MNK"] = 20, ["WAR"] = 21, ["DRG"] = 22, ["BRD"] = 23, ["WHM"] = 24, ["BLM"] = 25,
+        ["ACN"] = 26, ["SMN"] = 27, ["SCH"] = 28, ["ROG"] = 29, ["NIN"] = 30, ["MCH"] = 31, ["DRK"] = 32,
+        ["AST"] = 33, ["SAM"] = 34, ["RDM"] = 35, ["BLU"] = 36, ["GNB"] = 37, ["DNC"] = 38, ["RPR"] = 39,
+        ["SGE"] = 40, ["VPR"] = 41, ["PCT"] = 42,
+    };
+
     private readonly Plugin plugin;
     private readonly ISharedImmediateTexture? classIconsTexture;
     private readonly Dictionary<string, uint> encounterJobCache = new(StringComparer.OrdinalIgnoreCase);
@@ -65,6 +80,7 @@ internal sealed class DpsMeterOverlay : IDisposable
     private string? currentZone;
     private string? playerName;
     private double lastDurationSeconds;
+    private Rect? lastTabBounds;
 
     internal int CombatDataEvents { get; private set; }
     internal int ParsedCombatDataEvents { get; private set; }
@@ -172,7 +188,7 @@ internal sealed class DpsMeterOverlay : IDisposable
 
         if (config.Locked)
             flags |= ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoMove;
-        if (config.ClickThrough)
+        if (config.ClickThrough && !IsMouseOverTabStrip())
             flags |= ImGuiWindowFlags.NoInputs;
 
         var visible = true;
@@ -228,27 +244,30 @@ internal sealed class DpsMeterOverlay : IDisposable
             encounterJobCache.Clear();
         lastDurationSeconds = duration.TotalSeconds;
 
-        var rows = combatants.Properties()
-                             .Select(property => ToRow(property.Name, property.Value as JObject))
-                             .Where(row => row is not null && row.Damage > 0)
-                             .Select(row => row!)
-                             .OrderByDescending(row => row.EncounterDps)
-                             .ThenByDescending(row => row.Damage)
-                             .Take(plugin.Configuration.MaxRows)
-                             .ToList();
-
         var contentName = GetContentName(encounter);
         var targetName = GetTargetName(encounter);
+        var rows = combatants.Properties()
+                             .Select(property => ToRow(property.Name, property.Value as JObject))
+                             .Where(row => row is not null)
+                             .Select(row => row!)
+                             .ToList();
+
+        var mode = ActiveMeterMode();
+        var displayedRows = FilterRowsForDisplay(rows, mode)
+            .Take(plugin.Configuration.MaxRows)
+            .ToList();
+
         ParsedCombatDataEvents++;
-        Status = rows.Count == 0
-            ? "CombatData parsed, but no damage rows are available yet"
-            : $"Showing {rows.Count} damage row{(rows.Count == 1 ? string.Empty : "s")}";
+        Status = displayedRows.Count == 0
+            ? "CombatData parsed, but no rows are available for the selected tab"
+            : $"Showing {displayedRows.Count} {mode.Label.ToLowerInvariant()} row{(displayedRows.Count == 1 ? string.Empty : "s")}";
         snapshot = new DpsSnapshot(
             contentName,
             targetName,
             string.Equals(Text(data["isActive"]), "true", StringComparison.OrdinalIgnoreCase),
             duration,
             Number(encounter["encdps"]) ?? Number(encounter["ENCDPS"]) ?? 0,
+            Number(encounter["enchps"]) ?? Number(encounter["ENCHPS"]) ?? Number(encounter["hps"]) ?? 0,
             rows);
     }
 
@@ -284,21 +303,170 @@ internal sealed class DpsMeterOverlay : IDisposable
             return null;
 
         var name = Text(data["name"]) ?? key;
-        var damage = (long)(Number(data["damage"]) ?? Number(data["DAMAGE"]) ?? 0);
-        var dps = Number(data["encdps"]) ?? Number(data["ENCDPS"]) ?? Number(data["dps"]) ?? 0;
-        var damagePercent = Text(data["damage%"]) ?? Text(data["Damage%"]) ?? "0%";
-        if (!damagePercent.Contains('%'))
-            damagePercent += "%";
-        var deaths = (int)(Number(data["deaths"]) ?? 0);
+        var ownerName = FindOwnerName(name, data);
+        var damage = (long)(NumberFirst(data, "damage", "DAMAGE", "totaldamage") ?? 0);
+        var dps = NumberFirst(data, "encdps", "ENCDPS", "dps", "DPS") ?? 0;
+        var damagePercent = PercentText(TextFirst(data, "damage%", "Damage%", "damagePct", "damagepercent"));
+        var healed = (long)(NumberFirst(data, "healed", "HEALED", "heal", "healtotal") ?? 0);
+        var hps = NumberFirst(data, "enchps", "ENCHPS", "hps", "HPS") ?? 0;
+        var healPercent = PercentText(TextFirst(data, "healed%", "heal%", "Heal%", "healPct", "healpercent"));
+        var overhealPercent = PercentText(TextFirst(data, "overHealPct", "OverHealPct", "overheal%", "overhealpct", "OverHeal%"));
+        var damageTaken = (long)(NumberFirst(data, "damagetaken", "damageTaken", "DamageTaken", "damage-taken") ?? 0);
+        var swings = (int)(NumberFirst(data, "swings", "SWINGS", "hits", "Hits", "heals", "Heals") ?? 0);
+        var critPercent = PercentText(TextFirst(data, "crithit%", "crithitPct", "crit%", "critical%", "critheal%", "CritHeal%"));
+        var maxHit = TextFirst(data, "maxhit", "maxhitstr", "MaxHit", "MAXHIT") ?? string.Empty;
+        var deaths = (int)(NumberFirst(data, "deaths", "Deaths", "KO") ?? 0);
+        var jobId = ResolveJobId(name, ownerName, data);
+        var isPlayer = IsLocalPlayerRow(name, ownerName);
 
         return new DpsRow(
             name,
+            ownerName,
             damage,
             dps,
             damagePercent,
+            healed,
+            hps,
+            healPercent,
+            overhealPercent,
+            damageTaken,
+            swings,
+            critPercent,
+            maxHit,
             deaths,
-            FindJobId(name),
-            NamesEqual(name, playerName));
+            jobId,
+            isPlayer,
+            ownerName is not null);
+    }
+
+    private bool IsLocalPlayerRow(string? name, string? ownerName)
+    {
+        return IsYouAlias(name)
+               || IsYouAlias(ownerName)
+               || NamesEqual(name, playerName)
+               || NamesEqual(ownerName, playerName);
+    }
+
+    private uint? ResolveJobId(string name, string? ownerName, JObject data)
+    {
+        var jobId = JobIdFromNumber(NumberFirst(data, "jobId", "JobId", "jobid", "classjob", "ClassJob", "classjobid", "ClassJobId"));
+        jobId ??= JobIdFromText(TextFirst(data, "job", "Job", "JOB", "class", "Class"));
+        jobId ??= FindJobId(name);
+        jobId ??= FindJobId(ownerName);
+        jobId ??= FindSnapshotJobId(name);
+        jobId ??= FindSnapshotJobId(ownerName);
+
+        if (jobId is { } id)
+        {
+            AddJob(name, id);
+            AddJob(ownerName, id);
+        }
+
+        return jobId;
+    }
+
+    private uint? FindSnapshotJobId(string? name)
+    {
+        if (snapshot is null)
+            return null;
+
+        foreach (var alias in NameAliases(name))
+        {
+            foreach (var row in snapshot.Rows)
+            {
+                if (row.JobId is { } jobId
+                    && (NamesEqual(row.Name, alias) || NamesEqual(row.OwnerName, alias)))
+                    return jobId;
+            }
+        }
+
+        return null;
+    }
+
+    private static uint? JobIdFromNumber(double? number)
+    {
+        return number is > 0 and <= uint.MaxValue ? (uint)number.Value : null;
+    }
+
+    private static uint? JobIdFromText(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return null;
+
+        var trimmed = text.Trim();
+        if (JobAbbreviations.TryGetValue(trimmed, out var jobId))
+            return jobId;
+
+        return JobIdFromNumber(NumberFromText(trimmed));
+    }
+
+    private MeterMode ActiveMeterMode()
+    {
+        plugin.Configuration.MeterTab = Math.Clamp(plugin.Configuration.MeterTab, 0, MeterMode.All.Count - 1);
+        return MeterMode.All[plugin.Configuration.MeterTab];
+    }
+
+    private IEnumerable<DpsRow> FilterRowsForDisplay(IReadOnlyList<DpsRow> sourceRows, MeterMode mode)
+    {
+        var rows = plugin.Configuration.MergePets ? MergePetRows(sourceRows) : sourceRows;
+        if (plugin.Configuration.SoloMode)
+            rows = rows.Where(row => row.IsPlayer || NamesEqual(row.OwnerName, playerName)).ToList();
+
+        return mode.Id switch
+        {
+            MeterModeId.Tank => rows.Where(row => row.DamageTaken > 0 || row.Deaths > 0)
+                                    .OrderByDescending(row => row.DamageTaken)
+                                    .ThenByDescending(row => row.Damage),
+            MeterModeId.Healing => rows.Where(row => row.Healed > 0)
+                                       .OrderByDescending(row => row.EncounterHps)
+                                       .ThenByDescending(row => row.Healed),
+            _ => rows.Where(row => row.Damage > 0)
+                     .OrderByDescending(row => row.EncounterDps)
+                     .ThenByDescending(row => row.Damage),
+        };
+    }
+
+    private List<DpsRow> MergePetRows(IReadOnlyList<DpsRow> rows)
+    {
+        var merged = new List<DpsRow>();
+        var ownerIndex = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var row in rows.Where(row => row.OwnerName is null))
+        {
+            ownerIndex[NameAliases(row.Name).FirstOrDefault() ?? row.Name] = merged.Count;
+            merged.Add(row);
+        }
+
+        foreach (var pet in rows.Where(row => row.OwnerName is not null))
+        {
+            var ownerKey = NameAliases(pet.OwnerName).FirstOrDefault() ?? pet.OwnerName!;
+            if (ownerIndex.TryGetValue(ownerKey, out var index))
+            {
+                merged[index] = merged[index].Merge(pet);
+                continue;
+            }
+
+            ownerIndex[ownerKey] = merged.Count;
+            merged.Add(pet with { Name = pet.OwnerName!, OwnerName = null });
+        }
+
+        return merged;
+    }
+
+    private static string? FindOwnerName(string name, JObject data)
+    {
+        var owner = TextFirst(data, "owner", "Owner", "petOwner", "PetOwner", "master", "Master");
+        if (!string.IsNullOrWhiteSpace(owner) && !NamesEqual(owner, name))
+            return owner;
+
+        var open = name.LastIndexOf(" (", StringComparison.Ordinal);
+        if (open <= 0 || !name.EndsWith(')'))
+            return null;
+
+        var candidate = name[(open + 2)..^1].Trim();
+        return string.IsNullOrWhiteSpace(candidate) || string.Equals(candidate, "Pet", StringComparison.OrdinalIgnoreCase)
+            ? null
+            : candidate;
     }
 
     private void SaveVisibilityIfChanged(bool visible)
@@ -327,25 +495,35 @@ internal sealed class DpsMeterOverlay : IDisposable
 
     private void DrawStyledMeter(DpsSnapshot snapshot, float opacity)
     {
+        var config = plugin.Configuration;
+        var mode = ActiveMeterMode();
+        var rows = FilterRowsForDisplay(snapshot.Rows, mode)
+            .Take(config.MaxRows)
+            .ToList();
+        var columns = BuildColumns(mode, config);
         var scale = ImGuiHelpers.GlobalScale;
         var width = Math.Max(ImGui.GetContentRegionAvail().X, MinWidth * scale);
         var rowHeight = 30 * scale;
-        var headerHeight = 84 * scale;
+        var headerHeight = (config.HideTabs ? HeaderHeightWithoutTabs : HeaderHeightWithTabs) * scale;
         var footerHeight = 8 * scale;
-        var height = headerHeight + snapshot.Rows.Count * rowHeight + footerHeight;
+        var height = headerHeight + rows.Count * rowHeight + footerHeight;
         var pos = ImGui.GetCursorScreenPos();
         var drawList = ImGui.GetWindowDrawList();
         var rounding = 7 * scale;
         var pad = 14 * scale;
-        var maxDamage = Math.Max(1, snapshot.Rows.Max(row => row.Damage));
+        var maxValue = Math.Max(1, rows.Count == 0 ? 1 : rows.Max(row => ProgressMetric(row, mode)));
 
         DrawPanel(drawList, pos, new Vector2(width, height), rounding, opacity);
-        DrawHeader(drawList, pos, width, headerHeight, pad, scale, snapshot, opacity);
+        DrawHeader(drawList, pos, width, headerHeight, pad, scale, snapshot, mode, columns, config.HideTabs, opacity);
 
-        for (var i = 0; i < snapshot.Rows.Count; i++)
+        for (var i = 0; i < rows.Count; i++)
             DrawRow(drawList, pos + new Vector2(0, headerHeight + i * rowHeight), width, rowHeight, scale,
-                    snapshot.Rows[i], i, maxDamage, opacity);
+                    rows[i], i, maxValue, mode, columns, opacity);
 
+        if (config.HideTabs)
+            lastTabBounds = null;
+        else
+            DrawTabHitTargets(pos, width, headerHeight, scale);
         ImGui.Dummy(new Vector2(width, height));
     }
 
@@ -357,14 +535,18 @@ internal sealed class DpsMeterOverlay : IDisposable
     }
 
     private static void DrawHeader(ImDrawListPtr drawList, Vector2 pos, float width, float height, float pad,
-                                   float scale, DpsSnapshot snapshot, float opacity)
+                                   float scale, DpsSnapshot snapshot, MeterMode mode,
+                                   IReadOnlyList<RowColumn> columns, bool hideTabs, float opacity)
     {
         var accentColor = snapshot.IsActive ? LiveGreen : EndedGrey;
         var title = ShortenText(snapshot.ContentName, width - (pad * 2) - 110 * scale);
         var target = ShortenText(snapshot.TargetName, width - (pad * 2) - 110 * scale);
         var status = snapshot.IsActive ? "LIVE" : "ENDED";
-        var raidDps = FormatNumber(snapshot.EncounterDps);
+        var raidRate = mode.Id == MeterModeId.Healing ? FormatNumber(snapshot.EncounterHps) : FormatNumber(snapshot.EncounterDps);
+        var raidLabel = mode.Id == MeterModeId.Healing ? "Raid HPS" : "Raid DPS";
 
+        drawList.AddRectFilled(pos, pos + new Vector2(width, height), Color(WithOpacity(HeaderBg, opacity)), 7 * scale,
+                               ImDrawFlags.RoundCornersTop);
         drawList.AddRectFilled(pos + new Vector2(0, height - 1 * scale),
                                pos + new Vector2(width, height),
                                Color(WithOpacity(new Vector4(1f, 1f, 1f, 0.10f), opacity)));
@@ -375,71 +557,74 @@ internal sealed class DpsMeterOverlay : IDisposable
         DrawText(drawList, pos + new Vector2(pad, 31 * scale), target, TextPrimary, opacity);
         DrawText(drawList, pos + new Vector2(pad, 50 * scale), status, accentColor, opacity);
 
-        DrawTextRight(drawList, pos + new Vector2(width - pad, 11 * scale), "Raid DPS", TextMuted, opacity);
-        DrawTextRight(drawList, pos + new Vector2(width - pad, 31 * scale), raidDps, TextPrimary, opacity);
+        DrawTextRight(drawList, pos + new Vector2(width - pad, 11 * scale), raidLabel, TextMuted, opacity);
+        DrawTextRight(drawList, pos + new Vector2(width - pad, 31 * scale), raidRate, TextPrimary, opacity);
         DrawTextRight(drawList, pos + new Vector2(width - pad, 50 * scale), FormatDuration(snapshot.Duration), TextMuted, opacity);
 
-        DrawColumnLabels(drawList, pos, width, height, scale, opacity);
+        if (!hideTabs)
+            DrawTabLabels(drawList, pos, width, height, scale, mode, opacity);
+        DrawColumnLabels(drawList, pos, width, height, scale, columns, opacity);
     }
 
     private static void DrawColumnLabels(ImDrawListPtr drawList, Vector2 pos, float width, float height,
-                                         float scale, float opacity)
+                                         float scale, IReadOnlyList<RowColumn> columns, float opacity)
     {
-        var rowLeft = pos.X + 7 * scale;
-        var rowWidth = width - 14 * scale;
-        var innerPad = 9 * scale;
-        var iconWidth = 26 * scale;
-        var percentWidth = 44 * scale;
-        var damageWidth = 82 * scale;
-        var dpsWidth = 76 * scale;
-        var rightEdge = rowLeft + rowWidth - innerPad;
-        var percentRight = rightEdge;
-        var damageRight = percentRight - percentWidth;
-        var dpsRight = damageRight - damageWidth;
-        var nameStart = rowLeft + innerPad + iconWidth;
+        var layout = CreateLayout(pos, width, scale, columns);
         var labelY = pos.Y + height - 18 * scale;
 
         drawList.AddRectFilled(pos + new Vector2(0, height - 25 * scale),
                                pos + new Vector2(width, height - 24 * scale),
                                Color(WithOpacity(new Vector4(1f, 1f, 1f, 0.06f), opacity)));
-        DrawText(drawList, new Vector2(nameStart, labelY), "Name", TextMuted, opacity);
-        DrawTextRight(drawList, new Vector2(dpsRight, labelY), "DPS", TextMuted, opacity);
-        DrawTextRight(drawList, new Vector2(damageRight, labelY), "Damage", TextMuted, opacity);
-        DrawTextRight(drawList, new Vector2(percentRight, labelY), "%", TextMuted, opacity);
+        DrawText(drawList, new Vector2(layout.NameStart, labelY), "Name", TextMuted, opacity);
+        foreach (var column in layout.Columns)
+            DrawTextRight(drawList, new Vector2(column.Right, labelY), column.Spec.Label, TextMuted, opacity);
+    }
+
+    private static void DrawTabLabels(ImDrawListPtr drawList, Vector2 pos, float width, float height,
+                                      float scale, MeterMode mode, float opacity)
+    {
+        var tabY = pos.Y + TabTopOffset * scale;
+        var tabHeight = TabHeight * scale;
+        var tabWidth = Math.Min(86 * scale, (width - 28 * scale) / MeterMode.All.Count);
+        var x = pos.X + 14 * scale;
+
+        foreach (var tab in MeterMode.All)
+        {
+            var active = tab.Id == mode.Id;
+            var bg = active ? new Vector4(1f, 1f, 1f, 0.13f) : new Vector4(1f, 1f, 1f, 0.04f);
+            var color = active ? TextPrimary : TextMuted;
+            drawList.AddRectFilled(new Vector2(x, tabY), new Vector2(x + tabWidth - 4 * scale, tabY + tabHeight),
+                                   Color(WithTabOpacity(bg, opacity)), 3 * scale);
+            DrawText(drawList, new Vector2(x + 8 * scale, tabY + 4 * scale), tab.ShortLabel, color, opacity);
+            x += tabWidth;
+        }
     }
 
     private void DrawRow(ImDrawListPtr drawList, Vector2 pos, float width, float height, float scale,
-                         DpsRow row, int index, long maxDamage, float opacity)
+                         DpsRow row, int index, long maxValue, MeterMode mode,
+                         IReadOnlyList<RowColumn> columns, float opacity)
     {
         var rowPos = pos + new Vector2(7 * scale, 2 * scale);
         var rowSize = new Vector2(width - 14 * scale, height - 3 * scale);
-        var innerPad = 9 * scale;
-        var iconWidth = 26 * scale;
-        var percentWidth = 44 * scale;
-        var damageWidth = 82 * scale;
-        var dpsWidth = 76 * scale;
-        var rightEdge = rowPos.X + rowSize.X - innerPad;
-        var percentRight = rightEdge;
-        var damageRight = percentRight - percentWidth;
-        var dpsRight = damageRight - damageWidth;
-        var dpsLeft = dpsRight - dpsWidth;
-        var nameStart = rowPos.X + innerPad + iconWidth;
-        var deathText = row.Deaths > 0 ? $"x{row.Deaths}" : string.Empty;
-        var deathWidth = string.IsNullOrEmpty(deathText) ? 0 : ImGui.CalcTextSize(deathText).X + 6 * scale;
-        var nameWidth = Math.Max(24 * scale, dpsLeft - nameStart - deathWidth - 8 * scale);
-        var progress = Math.Clamp(row.Damage / (float)maxDamage, 0f, 1f);
+        var layout = CreateLayout(pos, width, scale, columns);
+        var nameStart = layout.NameStart;
+        var nameWidth = Math.Max(24 * scale, layout.NameRight - nameStart - 8 * scale);
+        var progress = Math.Clamp(ProgressMetric(row, mode) / (float)maxValue, 0f, 1f);
         var rowBg = index % 2 == 0 ? RowBg : RowAltBg;
         var barColor = row.JobId is { } jobId && JobBarColors.TryGetValue(jobId, out var jobColor)
             ? jobColor
             : Lerp(new Vector4(0.13f, 0.34f, 0.48f, 0.92f), BarFill, progress);
-        var name = ShortenText(row.Name, nameWidth);
+        var config = plugin.Configuration;
+        var name = ShortenText(DisplayName(row, config), nameWidth);
+        var blurName = ShouldBlurName(row, config);
         var rank = (index + 1).ToString(CultureInfo.CurrentCulture);
-        var dps = FormatNumber(row.EncounterDps);
-        var damage = FormatNumber(row.Damage);
 
         drawList.AddRectFilled(rowPos, rowPos + rowSize, Color(WithOpacity(rowBg, opacity)), 3 * scale);
         drawList.AddRectFilled(rowPos, rowPos + rowSize, Color(WithOpacity(BarBg, opacity)), 3 * scale);
         drawList.AddRectFilled(rowPos, rowPos + new Vector2(rowSize.X * progress, rowSize.Y), Color(barColor), 3 * scale);
+        if (row.IsPlayer)
+            drawList.AddRect(rowPos, rowPos + rowSize, Color(WithOpacity(PlayerGold, opacity)), 3 * scale,
+                             ImDrawFlags.RoundCornersAll, 1.0f);
         if (progress > 0.01f && progress < 0.99f)
         {
             drawList.AddRectFilled(rowPos + new Vector2(rowSize.X * progress, 0),
@@ -448,17 +633,22 @@ internal sealed class DpsMeterOverlay : IDisposable
         }
 
         var textY = rowPos.Y + (rowSize.Y - ImGui.GetTextLineHeight()) * 0.5f;
-        if (!TryDrawJobIcon(drawList, row.JobId, rowPos + new Vector2(innerPad, 3 * scale), 21 * scale))
-            DrawText(drawList, new Vector2(rowPos.X + innerPad, textY), rank, TextMuted, opacity);
-        DrawText(drawList, new Vector2(nameStart, textY), name, TextPrimary, opacity);
+        if (!TryDrawJobIcon(drawList, row.JobId, rowPos + new Vector2(layout.InnerPad, 3 * scale), 21 * scale))
+            DrawText(drawList, new Vector2(rowPos.X + layout.InnerPad, textY), rank, TextMuted, opacity);
 
-        if (!string.IsNullOrEmpty(deathText))
-            DrawText(drawList, new Vector2(nameStart + ImGui.CalcTextSize(name).X + 5 * scale, textY),
-                     deathText, DeathRed, opacity);
+        if (blurName)
+            DrawNamePrivacyMask(drawList, new Vector2(nameStart, textY), name, TextPrimary, opacity, scale);
+        else
+            DrawText(drawList, new Vector2(nameStart, textY), name, TextPrimary, opacity);
 
-        DrawTextRight(drawList, new Vector2(dpsRight, textY), dps, TextPrimary, opacity);
-        DrawTextRight(drawList, new Vector2(damageRight, textY), damage, TextSecondary, opacity);
-        DrawTextRight(drawList, new Vector2(percentRight, textY), row.DamagePercent, TextSecondary, opacity);
+        foreach (var column in layout.Columns)
+        {
+            var text = FormatCell(row, column.Spec.Kind, mode);
+            var color = column.Spec.Kind == RowColumnKind.Deaths && row.Deaths > 0 ? DeathRed : TextSecondary;
+            if (column.Spec.Kind is RowColumnKind.PrimaryRate)
+                color = TextPrimary;
+            DrawTextRight(drawList, new Vector2(column.Right, textY), text, color, opacity);
+        }
     }
 
     private bool TryDrawJobIcon(ImDrawListPtr drawList, uint? jobId, Vector2 pos, float size)
@@ -476,6 +666,143 @@ internal sealed class DpsMeterOverlay : IDisposable
         var uv1 = (cell + Vector2.One) / ClassIconGridSize;
         drawList.AddImage(wrap.Handle, pos, pos + new Vector2(size, size), uv0, uv1);
         return true;
+    }
+
+    private void DrawTabHitTargets(Vector2 pos, float width, float headerHeight, float scale)
+    {
+        var tabY = pos.Y + TabTopOffset * scale;
+        var tabHeight = TabHeight * scale;
+        var tabWidth = Math.Min(86 * scale, (width - 28 * scale) / MeterMode.All.Count);
+        var x = pos.X + 14 * scale;
+        lastTabBounds = new Rect(
+            new Vector2(x, tabY),
+            new Vector2(x + tabWidth * MeterMode.All.Count - 4 * scale, tabY + tabHeight));
+
+        for (var i = 0; i < MeterMode.All.Count; i++)
+        {
+            ImGui.SetCursorScreenPos(new Vector2(x, tabY));
+            if (ImGui.InvisibleButton($"##IINACTNativeOverlayTab{i}", new Vector2(tabWidth - 4 * scale, tabHeight)))
+            {
+                plugin.Configuration.MeterTab = i;
+                plugin.Configuration.Save();
+            }
+
+            x += tabWidth;
+        }
+    }
+
+    private bool IsMouseOverTabStrip()
+    {
+        return lastTabBounds is { } bounds && bounds.Contains(ImGui.GetMousePos());
+    }
+
+    private static RowLayout CreateLayout(Vector2 pos, float width, float scale, IReadOnlyList<RowColumn> columns)
+    {
+        var rowLeft = pos.X + 7 * scale;
+        var rowWidth = width - 14 * scale;
+        var innerPad = 9 * scale;
+        var iconWidth = 26 * scale;
+        var right = rowLeft + rowWidth - innerPad;
+        var layoutColumns = new List<RowColumnLayout>(columns.Count);
+
+        foreach (var column in columns.AsEnumerable().Reverse())
+        {
+            layoutColumns.Insert(0, new RowColumnLayout(column, right));
+            right -= column.Width * scale;
+        }
+
+        return new RowLayout(rowLeft, innerPad, rowLeft + innerPad + iconWidth, right, layoutColumns);
+    }
+
+    private static IReadOnlyList<RowColumn> BuildColumns(MeterMode mode, Configuration config)
+    {
+        var columns = new List<RowColumn>
+        {
+            new(mode.Id == MeterModeId.Healing ? "HPS" : "DPS", 76, RowColumnKind.PrimaryRate),
+        };
+
+        switch (mode.Id)
+        {
+            case MeterModeId.Tank:
+                columns.Add(new RowColumn("Taken", 88, RowColumnKind.DamageTaken));
+                columns.Add(new RowColumn("Healed", 88, RowColumnKind.HealedReceived));
+                if (config.ShowDeaths)
+                    columns.Add(new RowColumn("KO", 34, RowColumnKind.Deaths));
+                break;
+            case MeterModeId.Healing:
+                columns.Add(new RowColumn("Heal", 88, RowColumnKind.HealTotal));
+                if (config.ShowDamagePercent)
+                    columns.Add(new RowColumn("%", 44, RowColumnKind.HealPercent));
+                if (config.ShowOverhealPercent)
+                    columns.Add(new RowColumn("Over", 52, RowColumnKind.OverhealPercent));
+                if (config.ShowCritPercent)
+                    columns.Add(new RowColumn("Crit", 52, RowColumnKind.CritPercent));
+                if (config.ShowSwings)
+                    columns.Add(new RowColumn("Casts", 54, RowColumnKind.Swings));
+                break;
+            default:
+                if (config.ShowDamageTotal)
+                    columns.Add(new RowColumn("Damage", 88, RowColumnKind.DamageTotal));
+                if (config.ShowDamagePercent)
+                    columns.Add(new RowColumn("%", 44, RowColumnKind.DamagePercent));
+                if (config.ShowDeaths)
+                    columns.Add(new RowColumn("KO", 34, RowColumnKind.Deaths));
+                if (config.ShowCritPercent)
+                    columns.Add(new RowColumn("Crit", 52, RowColumnKind.CritPercent));
+                if (config.ShowSwings)
+                    columns.Add(new RowColumn("Hits", 50, RowColumnKind.Swings));
+                if (config.ShowMaxHit)
+                    columns.Add(new RowColumn("Max", 96, RowColumnKind.MaxHit));
+                break;
+        }
+
+        return columns;
+    }
+
+    private static long ProgressMetric(DpsRow row, MeterMode mode)
+    {
+        return mode.Id switch
+        {
+            MeterModeId.Tank => row.DamageTaken,
+            MeterModeId.Healing => row.Healed,
+            _ => row.Damage,
+        };
+    }
+
+    private static string DisplayName(DpsRow row, Configuration config)
+    {
+        if (row.IsPlayer)
+            return "YOU";
+
+        var name = config.MergePets && row.OwnerName is not null ? row.OwnerName : row.Name;
+        return config.AbbreviateNames ? AbbreviateName(name) : name;
+    }
+
+    private static bool ShouldBlurName(DpsRow row, Configuration config)
+    {
+        return config.BlurOtherNames && !row.IsPlayer && !IsYouAlias(row.Name) && !IsYouAlias(row.OwnerName);
+    }
+
+    private static string FormatCell(DpsRow row, RowColumnKind kind, MeterMode mode)
+    {
+        return kind switch
+        {
+            RowColumnKind.PrimaryRate => mode.Id == MeterModeId.Healing
+                ? FormatNumber(row.EncounterHps)
+                : FormatNumber(row.EncounterDps),
+            RowColumnKind.DamageTotal => FormatNumber(row.Damage),
+            RowColumnKind.DamagePercent => row.DamagePercent,
+            RowColumnKind.HealTotal => FormatNumber(row.Healed),
+            RowColumnKind.HealPercent => row.HealPercent,
+            RowColumnKind.OverhealPercent => row.OverhealPercent,
+            RowColumnKind.DamageTaken => FormatNumber(row.DamageTaken),
+            RowColumnKind.HealedReceived => FormatNumber(row.Healed),
+            RowColumnKind.Deaths => row.Deaths > 0 ? row.Deaths.ToString(CultureInfo.CurrentCulture) : string.Empty,
+            RowColumnKind.CritPercent => row.CritPercent,
+            RowColumnKind.Swings => row.Swings > 0 ? row.Swings.ToString("N0", CultureInfo.CurrentCulture) : string.Empty,
+            RowColumnKind.MaxHit => row.MaxHit,
+            _ => string.Empty,
+        };
     }
 
     private void UpdateJobCacheFromDalamud()
@@ -537,6 +864,12 @@ internal sealed class DpsMeterOverlay : IDisposable
         return false;
     }
 
+    private static bool IsYouAlias(string? name)
+    {
+        return NameAliases(name).Any(alias => string.Equals(alias, "YOU", StringComparison.OrdinalIgnoreCase)
+                                             || string.Equals(alias, "You", StringComparison.OrdinalIgnoreCase));
+    }
+
     private static IEnumerable<string> NameAliases(string? name)
     {
         if (string.IsNullOrWhiteSpace(name))
@@ -559,6 +892,20 @@ internal sealed class DpsMeterOverlay : IDisposable
 
         if (string.Equals(normalized, "YOU", StringComparison.OrdinalIgnoreCase))
             yield return "You";
+    }
+
+    private static string AbbreviateName(string name)
+    {
+        var normalized = name.Replace('\u00A0', ' ').Trim();
+        var worldSeparator = normalized.IndexOf('@', StringComparison.Ordinal);
+        if (worldSeparator > 0)
+            normalized = normalized[..worldSeparator].Trim();
+
+        var parts = normalized.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (parts.Length < 2)
+            return normalized;
+
+        return $"{parts[0]} {parts[^1][0]}.";
     }
 
     private string GetContentName(JObject encounter)
@@ -667,6 +1014,25 @@ internal sealed class DpsMeterOverlay : IDisposable
         return string.IsNullOrWhiteSpace(text) || text == "---" ? null : text;
     }
 
+    private static string? TextFirst(JObject data, params string[] keys)
+    {
+        foreach (var key in keys)
+        {
+            if (Text(data[key]) is { } text)
+                return text;
+        }
+
+        foreach (var key in keys)
+        {
+            var property = data.Properties()
+                               .FirstOrDefault(item => string.Equals(item.Name, key, StringComparison.OrdinalIgnoreCase));
+            if (Text(property?.Value) is { } text)
+                return text;
+        }
+
+        return null;
+    }
+
     private static JObject? AsObject(JToken? token)
     {
         if (token is JObject obj)
@@ -698,6 +1064,11 @@ internal sealed class DpsMeterOverlay : IDisposable
         if (text is null)
             return null;
 
+        return NumberFromText(text);
+    }
+
+    private static double? NumberFromText(string text)
+    {
         text = text.Replace(",", string.Empty, StringComparison.Ordinal)
                    .Replace("%", string.Empty, StringComparison.Ordinal)
                    .Trim();
@@ -705,6 +1076,33 @@ internal sealed class DpsMeterOverlay : IDisposable
         return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
             ? value
             : null;
+    }
+
+    private static double? NumberFirst(JObject data, params string[] keys)
+    {
+        foreach (var key in keys)
+        {
+            if (Number(data[key]) is { } number)
+                return number;
+        }
+
+        foreach (var key in keys)
+        {
+            var property = data.Properties()
+                               .FirstOrDefault(item => string.Equals(item.Name, key, StringComparison.OrdinalIgnoreCase));
+            if (Number(property?.Value) is { } number)
+                return number;
+        }
+
+        return null;
+    }
+
+    private static string PercentText(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return "0%";
+
+        return value.Contains('%', StringComparison.Ordinal) ? value : value + "%";
     }
 
     private static TimeSpan ParseDuration(string? duration)
@@ -734,6 +1132,85 @@ internal sealed class DpsMeterOverlay : IDisposable
         drawList.AddText(pos, Color(color), text);
     }
 
+    private static void DrawNamePrivacyMask(ImDrawListPtr drawList, Vector2 pos, string text, Vector4 color,
+                                            float opacity, float scale)
+    {
+        var textSize = ImGui.CalcTextSize(text);
+        var hash = StableHash(text);
+        var cursor = pos.X;
+        var baselineY = pos.Y + 2 * scale;
+        var textHeight = Math.Max(10 * scale, textSize.Y - 3 * scale);
+        var wordTopPadding = 2.2f * scale;
+        var spaceWidth = Math.Max(5 * scale, ImGui.CalcTextSize(" ").X);
+
+        drawList.AddRectFilled(pos + new Vector2(-1 * scale, 2 * scale),
+                               pos + new Vector2(Math.Max(30 * scale, textSize.X + 2 * scale), textHeight + 6 * scale),
+                               Color(new Vector4(0f, 0f, 0f, 0.12f * opacity)), 5 * scale);
+
+        var wordStart = 0;
+        while (wordStart < text.Length)
+        {
+            if (char.IsWhiteSpace(text[wordStart]))
+            {
+                cursor += spaceWidth;
+                wordStart++;
+                continue;
+            }
+
+            var wordEnd = wordStart;
+            while (wordEnd < text.Length && !char.IsWhiteSpace(text[wordEnd]))
+                wordEnd++;
+
+            var word = text[wordStart..wordEnd];
+            var wordWidth = Math.Max(10 * scale, ImGui.CalcTextSize(word).X);
+            var wordHash = RotateLeft(hash ^ StableHash(word), wordStart);
+            var wordTop = new Vector2(cursor - 2.5f * scale, baselineY + wordTopPadding);
+            var wordBottom = new Vector2(cursor + wordWidth + 2.5f * scale, baselineY + textHeight - 1.5f * scale);
+
+            DrawSoftBlurBand(drawList, wordTop, wordBottom, color, opacity, scale);
+
+            var charX = cursor;
+            for (var i = 0; i < word.Length; i++)
+            {
+                var character = word[i].ToString();
+                var charWidth = Math.Max(4 * scale, ImGui.CalcTextSize(character).X);
+                var characterHash = RotateLeft(wordHash, i * 7);
+                var yJitter = ((((characterHash >> 3) & 0x7) - 3) * 0.22f) * scale;
+                var lobeTop = new Vector2(charX - 1.3f * scale, baselineY + 3.1f * scale + yJitter);
+                var lobeBottom = new Vector2(charX + charWidth + 1.3f * scale, baselineY + textHeight - 2.6f * scale + yJitter);
+                var alpha = 0.13f + ((characterHash & 0x7) / 80f);
+
+                drawList.AddRectFilled(lobeTop - new Vector2(1.6f * scale, 1.2f * scale),
+                                       lobeBottom + new Vector2(1.6f * scale, 1.2f * scale),
+                                       Color(WithOpacity(color, opacity * 0.045f)), 5 * scale);
+                drawList.AddRectFilled(lobeTop, lobeBottom,
+                                       Color(WithOpacity(color, opacity * alpha)), 4 * scale);
+
+                charX += charWidth;
+            }
+
+            cursor += wordWidth + spaceWidth;
+            wordStart = wordEnd;
+        }
+    }
+
+    private static void DrawSoftBlurBand(ImDrawListPtr drawList, Vector2 topLeft, Vector2 bottomRight,
+                                         Vector4 color, float opacity, float scale)
+    {
+        drawList.AddRectFilled(topLeft - new Vector2(3.4f * scale, 2.5f * scale),
+                               bottomRight + new Vector2(3.4f * scale, 2.5f * scale),
+                               Color(WithOpacity(color, opacity * 0.030f)), 7 * scale);
+        drawList.AddRectFilled(topLeft - new Vector2(2.0f * scale, 1.4f * scale),
+                               bottomRight + new Vector2(2.0f * scale, 1.4f * scale),
+                               Color(WithOpacity(color, opacity * 0.055f)), 6 * scale);
+        drawList.AddRectFilled(topLeft,
+                               bottomRight,
+                               Color(WithOpacity(color, opacity * 0.10f)), 5 * scale);
+        drawList.AddRectFilled(topLeft + new Vector2(1.5f * scale, 2.0f * scale),
+                               new Vector2(bottomRight.X - 1.5f * scale, topLeft.Y + 3.2f * scale),
+                               Color(WithOpacity(new Vector4(1f, 1f, 1f, 0.12f), opacity)), 3 * scale);
+    }
+
     private static void DrawTextRight(ImDrawListPtr drawList, Vector2 pos, string text, Vector4 color, float opacity)
     {
         var size = ImGui.CalcTextSize(text);
@@ -751,6 +1228,26 @@ internal sealed class DpsMeterOverlay : IDisposable
             trimmed = trimmed[..^1];
 
         return trimmed.Length == 0 ? ellipsis : trimmed + ellipsis;
+    }
+
+    private static uint StableHash(string text)
+    {
+        const uint offsetBasis = 2166136261;
+        const uint prime = 16777619;
+        var hash = offsetBasis;
+        foreach (var character in text)
+        {
+            hash ^= character;
+            hash *= prime;
+        }
+
+        return hash;
+    }
+
+    private static uint RotateLeft(uint value, int count)
+    {
+        count &= 31;
+        return (value << count) | (value >> (32 - count));
     }
 
     private static string FormatNumber(double value)
@@ -780,6 +1277,11 @@ internal sealed class DpsMeterOverlay : IDisposable
         return new Vector4(color.X, color.Y, color.Z, color.W * opacity);
     }
 
+    private static Vector4 WithTabOpacity(Vector4 color, float opacity)
+    {
+        return new Vector4(color.X, color.Y, color.Z, color.W * MathF.Max(opacity, 0.85f));
+    }
+
     private static Vector4 Lerp(Vector4 from, Vector4 to, float amount)
     {
         return from + (to - from) * amount;
@@ -790,20 +1292,112 @@ internal sealed class DpsMeterOverlay : IDisposable
         return new Vector4(red / 255f, green / 255f, blue / 255f, 0.92f);
     }
 
+    private enum MeterModeId
+    {
+        Damage,
+        Tank,
+        Healing,
+    }
+
+    private enum RowColumnKind
+    {
+        PrimaryRate,
+        DamageTotal,
+        DamagePercent,
+        HealTotal,
+        HealPercent,
+        OverhealPercent,
+        DamageTaken,
+        HealedReceived,
+        Deaths,
+        CritPercent,
+        Swings,
+        MaxHit,
+    }
+
+    private sealed record MeterMode(MeterModeId Id, string Label, string ShortLabel)
+    {
+        public static IReadOnlyList<MeterMode> All { get; } =
+        [
+            new(MeterModeId.Damage, "Damage", "DPS"),
+            new(MeterModeId.Tank, "Taken", "TANK"),
+            new(MeterModeId.Healing, "Healing", "HEAL"),
+        ];
+    }
+
+    private sealed record RowColumn(string Label, float Width, RowColumnKind Kind);
+
+    private sealed record RowColumnLayout(RowColumn Spec, float Right);
+
+    private sealed record RowLayout(float RowLeft, float InnerPad, float NameStart, float NameRight,
+                                    IReadOnlyList<RowColumnLayout> Columns);
+
+    private readonly record struct Rect(Vector2 Min, Vector2 Max)
+    {
+        public bool Contains(Vector2 point)
+        {
+            return point.X >= Min.X && point.X <= Max.X && point.Y >= Min.Y && point.Y <= Max.Y;
+        }
+    }
+
     private sealed record DpsSnapshot(
         string ContentName,
         string TargetName,
         bool IsActive,
         TimeSpan Duration,
         double EncounterDps,
+        double EncounterHps,
         IReadOnlyList<DpsRow> Rows);
 
     private sealed record DpsRow(
         string Name,
+        string? OwnerName,
         long Damage,
         double EncounterDps,
         string DamagePercent,
+        long Healed,
+        double EncounterHps,
+        string HealPercent,
+        string OverhealPercent,
+        long DamageTaken,
+        int Swings,
+        string CritPercent,
+        string MaxHit,
         int Deaths,
         uint? JobId,
-        bool IsPlayer);
+        bool IsPlayer,
+        bool IsPet)
+    {
+        public DpsRow Merge(DpsRow pet)
+        {
+            return this with
+            {
+                Damage = Damage + pet.Damage,
+                EncounterDps = EncounterDps + pet.EncounterDps,
+                DamagePercent = AddPercents(DamagePercent, pet.DamagePercent),
+                Healed = Healed + pet.Healed,
+                EncounterHps = EncounterHps + pet.EncounterHps,
+                HealPercent = AddPercents(HealPercent, pet.HealPercent),
+                DamageTaken = DamageTaken + pet.DamageTaken,
+                Swings = Swings + pet.Swings,
+                Deaths = Deaths + pet.Deaths,
+                JobId = JobId ?? pet.JobId,
+                IsPlayer = IsPlayer || pet.IsPlayer,
+            };
+        }
+    }
+
+    private static string AddPercents(string left, string right)
+    {
+        var value = (ParsePercent(left) + ParsePercent(right)).ToString("0.#", CultureInfo.CurrentCulture);
+        return value + "%";
+    }
+
+    private static double ParsePercent(string percent)
+    {
+        return double.TryParse(percent.Replace("%", string.Empty, StringComparison.Ordinal).Trim(),
+                               NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
+            ? value
+            : 0;
+    }
 }

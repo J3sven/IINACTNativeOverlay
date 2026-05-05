@@ -448,6 +448,31 @@ public sealed class Plugin : IDalamudPlugin
             case "click-through":
                 Configuration.ClickThrough = !Configuration.ClickThrough;
                 break;
+            case "solo":
+                Configuration.SoloMode = !Configuration.SoloMode;
+                break;
+            case "mergepets":
+            case "merge-pets":
+                Configuration.MergePets = !Configuration.MergePets;
+                break;
+            case "privacy":
+            case "blur":
+                Configuration.BlurOtherNames = !Configuration.BlurOtherNames;
+                break;
+            case "damage":
+            case "d":
+                Configuration.MeterTab = 0;
+                break;
+            case "taken":
+            case "tank":
+            case "t":
+                Configuration.MeterTab = 1;
+                break;
+            case "healing":
+            case "heal":
+            case "h":
+                Configuration.MeterTab = 2;
+                break;
             case "config":
             case "settings":
                 OpenConfigWindow();
@@ -534,6 +559,49 @@ public sealed class Plugin : IDalamudPlugin
             changed = true;
         }
 
+        var tabs = new[] { "Damage", "Taken", "Healing" };
+        var meterTab = Math.Clamp(Configuration.MeterTab, 0, tabs.Length - 1);
+        if (ImGui.Combo("Meter tab", ref meterTab, tabs, tabs.Length))
+        {
+            Configuration.MeterTab = meterTab;
+            changed = true;
+        }
+
+        var hideTabs = Configuration.HideTabs;
+        if (ImGui.Checkbox("Hide tabs", ref hideTabs))
+        {
+            Configuration.HideTabs = hideTabs;
+            changed = true;
+        }
+
+        var soloMode = Configuration.SoloMode;
+        if (ImGui.Checkbox("Solo mode", ref soloMode))
+        {
+            Configuration.SoloMode = soloMode;
+            changed = true;
+        }
+
+        var mergePets = Configuration.MergePets;
+        if (ImGui.Checkbox("Merge pet stats", ref mergePets))
+        {
+            Configuration.MergePets = mergePets;
+            changed = true;
+        }
+
+        var blurOtherNames = Configuration.BlurOtherNames;
+        if (ImGui.Checkbox("Blur other player names", ref blurOtherNames))
+        {
+            Configuration.BlurOtherNames = blurOtherNames;
+            changed = true;
+        }
+
+        var abbreviateNames = Configuration.AbbreviateNames;
+        if (ImGui.Checkbox("Abbreviate names", ref abbreviateNames))
+        {
+            Configuration.AbbreviateNames = abbreviateNames;
+            changed = true;
+        }
+
         var maxRows = Configuration.MaxRows;
         if (ImGui.SliderInt("Rows", ref maxRows, 1, 24))
         {
@@ -546,6 +614,58 @@ public sealed class Plugin : IDalamudPlugin
         {
             Configuration.Opacity = opacity;
             changed = true;
+        }
+
+        if (ImGui.CollapsingHeader("Columns##IINACTNativeOverlayColumns"))
+        {
+            var showDamageTotal = Configuration.ShowDamageTotal;
+            if (ImGui.Checkbox("Damage total", ref showDamageTotal))
+            {
+                Configuration.ShowDamageTotal = showDamageTotal;
+                changed = true;
+            }
+
+            var showDamagePercent = Configuration.ShowDamagePercent;
+            if (ImGui.Checkbox("Percent", ref showDamagePercent))
+            {
+                Configuration.ShowDamagePercent = showDamagePercent;
+                changed = true;
+            }
+
+            var showDeaths = Configuration.ShowDeaths;
+            if (ImGui.Checkbox("Deaths", ref showDeaths))
+            {
+                Configuration.ShowDeaths = showDeaths;
+                changed = true;
+            }
+
+            var showCritPercent = Configuration.ShowCritPercent;
+            if (ImGui.Checkbox("Critical percent", ref showCritPercent))
+            {
+                Configuration.ShowCritPercent = showCritPercent;
+                changed = true;
+            }
+
+            var showSwings = Configuration.ShowSwings;
+            if (ImGui.Checkbox("Swings/casts", ref showSwings))
+            {
+                Configuration.ShowSwings = showSwings;
+                changed = true;
+            }
+
+            var showMaxHit = Configuration.ShowMaxHit;
+            if (ImGui.Checkbox("Max hit", ref showMaxHit))
+            {
+                Configuration.ShowMaxHit = showMaxHit;
+                changed = true;
+            }
+
+            var showOverhealPercent = Configuration.ShowOverhealPercent;
+            if (ImGui.Checkbox("Overheal percent", ref showOverhealPercent))
+            {
+                Configuration.ShowOverhealPercent = showOverhealPercent;
+                changed = true;
+            }
         }
 
         if (changed)

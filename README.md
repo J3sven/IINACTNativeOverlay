@@ -46,10 +46,14 @@ The plugin can be configured via it's settings, or controlled with these chat co
 - `/iinactoverlay off` hides the meter.
 - `/iinactoverlay lock` locks or unlocks the meter position.
 - `/iinactoverlay clickthrough` toggles click-through mode.
+- `/iinactoverlay damage`, `/iinactoverlay taken`, and `/iinactoverlay healing` switch meter tabs.
+- `/iinactoverlay solo` toggles solo mode.
+- `/iinactoverlay merge-pets` toggles pet stat merging.
+- `/iinactoverlay privacy` toggles blurred names for other players.
 - `/iinactoverlay ws` uses the IINACT WebSocket connection.
 - `/iinactoverlay ipc` uses the Dalamud IPC fallback connection.
 
-The settings window also lets you change the row count, opacity, out-of-combat behavior, lock state, click-through mode, and connection type.
+The settings window also lets you change the row count, opacity, out-of-combat behavior, lock state, click-through mode, connection type, active tab, tab visibility, solo mode, pet merging, name privacy, name abbreviation, and optional stat columns.
 
 ## Troubleshooting
 

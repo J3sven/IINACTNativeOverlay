@@ -2,7 +2,7 @@
     <PropertyGroup>
         <Authors>J3sven</Authors>
         <Company>J3sven</Company>
-        <Version>0.1.0.0</Version>
+        <Version>0.2.0.0</Version>
         <Description>Native Dalamud DPS meter overlay for IINACT.</Description>
         <AssemblyName>IINACTNativeOverlay</AssemblyName>
         <TargetFramework>net10.0-windows</TargetFramework>
