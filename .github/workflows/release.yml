@@ -1,0 +1,107 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish, for example v0.1.0.0"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  DOTNET_VERSION: "10.0.x"
+  PROJECT_FILE: IINACTNativeOverlay.csproj
+  PACKAGE_NAME: latest.zip
+
+jobs:
+  release:
+    name: Build and publish release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+
+      - name: Set release tag
+        id: release
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            tag="${{ inputs.tag }}"
+          else
+            tag="${GITHUB_REF_NAME}"
+          fi
+
+          echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Download Dalamud dev files
+        shell: bash
+        run: |
+          mkdir -p "${RUNNER_TEMP}/dalamud"
+          curl --fail --location --retry 3 \
+            https://goatcorp.github.io/dalamud-distrib/latest.zip \
+            --output "${RUNNER_TEMP}/dalamud/latest.zip"
+          unzip -q "${RUNNER_TEMP}/dalamud/latest.zip" -d "${RUNNER_TEMP}/dalamud"
+
+      - name: Restore
+        shell: bash
+        env:
+          DALAMUD_HOME: ${{ runner.temp }}/dalamud
+        run: dotnet restore "${PROJECT_FILE}" --locked-mode
+
+      - name: Build
+        shell: bash
+        env:
+          DALAMUD_HOME: ${{ runner.temp }}/dalamud
+        run: dotnet build "${PROJECT_FILE}" --configuration Release --no-restore
+
+      - name: Prepare package
+        shell: bash
+        run: |
+          package_path="$(find bin/Release -name '*.zip' -type f | head -n 1)"
+          if [ -z "${package_path}" ]; then
+            echo "No package zip was produced under bin/Release." >&2
+            exit 1
+          fi
+
+          mkdir -p dist
+          cp "${package_path}" "dist/${PACKAGE_NAME}"
+
+      - name: Create GitHub release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ steps.release.outputs.tag }}
+        shell: bash
+        run: |
+          if gh release view "${TAG_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "Release ${TAG_NAME} already exists."
+          else
+            gh release create "${TAG_NAME}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "${TAG_NAME}" \
+              --notes "Release ${TAG_NAME}" \
+              --verify-tag
+          fi
+
+      - name: Upload package to release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ steps.release.outputs.tag }}
+        shell: bash
+        run: |
+          gh release upload "${TAG_NAME}" "dist/${PACKAGE_NAME}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --clobber

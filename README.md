@@ -37,6 +37,8 @@ Once IINACT is running, the overlay should connect automatically. If it does not
 
 ## Usage
 
+The plugin can be configured via it's settings, or controlled with these chat commands:
+
 - `/iinactoverlay` toggles the meter.
 - `/iinactoverlay config` opens settings.
 - `/iinactoverlay reconnect` reconnects to IINACT.
@@ -61,32 +63,3 @@ If the overlay is visible but shows no combat data:
 - Try `/iinactoverlay ipc` if the WebSocket connection is unavailable.
 
 If you are using Linux or a tiling window manager, this plugin is intended to avoid the usual problems of external overlay windows by drawing the meter directly inside Dalamud.
-
-## Development
-
-The project targets `net10.0-windows` and uses Dalamud API level 15.
-
-Set `DALAMUD_HOME` to your Dalamud dev folder, then build:
-
-```sh
-DALAMUD_HOME=/path/to/dalamud/Hooks/dev dotnet build IINACTNativeOverlay.csproj --no-restore
-```
-
-For local development, point Dalamud's dev plugin path at the build output:
-
-```text
-bin/Debug/win-x64
-```
-
-## Publishing
-
-Build the plugin and package these files into the release zip:
-
-- `IINACTNativeOverlay.dll`
-- `IINACTNativeOverlay.deps.json`
-- `IINACTNativeOverlay.json`
-- `Assets/classes.png`
-
-The plugin icon lives at `Assets/icon.png`. The manifest and custom repository metadata reference the raw GitHub URL for that image.
-
-The included `repo.json` assumes a GitHub release asset named `latest.zip`; update the `RepoUrl` and download links if your repository or release asset names differ.
