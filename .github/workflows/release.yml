@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to publish, for example v0.1.0.0"
+        description: "Release tag to publish, for example v0.1.0.0 or 0.1.0.0"
         required: true
         type: string
 
@@ -27,8 +27,6 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
-        with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
 
       - name: Set release tag
         id: release
@@ -36,6 +34,9 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             tag="${{ inputs.tag }}"
+            if [[ "${tag}" != v* ]]; then
+              tag="v${tag}"
+            fi
           else
             tag="${GITHUB_REF_NAME}"
           fi
@@ -84,10 +85,17 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: ${{ steps.release.outputs.tag }}
+          EVENT_NAME: ${{ github.event_name }}
         shell: bash
         run: |
           if gh release view "${TAG_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             echo "Release ${TAG_NAME} already exists."
+          elif [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            gh release create "${TAG_NAME}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "${TAG_NAME}" \
+              --notes "Release ${TAG_NAME}" \
+              --target "${GITHUB_SHA}"
           else
             gh release create "${TAG_NAME}" \
               --repo "${GITHUB_REPOSITORY}" \
