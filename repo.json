@@ -1,0 +1,31 @@
+[
+  {
+    "Author": "J3sven",
+    "Name": "IINACT Native Overlay",
+    "InternalName": "IINACTNativeOverlay",
+    "AssemblyVersion": "0.1.0.0",
+    "TestingAssemblyVersion": "0.1.0.0",
+    "Description": "Native Dalamud DPS meter HUD for IINACT combat data. Especially useful for linux users who use tiling window managers!",
+    "ApplicableVersion": "any",
+    "RepoUrl": "https://github.com/J3sven/IINACTNativeOverlay",
+    "Tags": [
+      "iinact",
+      "overlay",
+      "dps",
+      "hud",
+      "act",
+      "combat",
+      "data",
+      "parser"
+    ],
+    "DalamudApiLevel": 15,
+    "LoadPriority": 0,
+    "IconUrl": "https://raw.githubusercontent.com/J3sven/IINACTNativeOverlay/main/Assets/icon.png",
+    "Punchline": "A native Dalamud DPS meter overlay for IINACT.",
+    "IsHide": "False",
+    "IsTestingExclusive": "False",
+    "DownloadLinkInstall": "https://github.com/J3sven/IINACTNativeOverlay/releases/download/v0.1.0.0/latest.zip",
+    "DownloadLinkTesting": "https://github.com/J3sven/IINACTNativeOverlay/releases/download/v0.1.0.0/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/J3sven/IINACTNativeOverlay/releases/download/v0.1.0.0/latest.zip"
+  }
+]

@@ -1,0 +1,15 @@
+{
+  "Author": "J3sven",
+  "Name": "IINACT Native Overlay",
+  "Punchline": "A native Dalamud DPS meter overlay for IINACT.",
+  "Description": "Renders an internal Dalamud DPS meter HUD from IINACT combat data using the IINACT WebSocket stream with IPC fallback.",
+  "InternalName": "IINACTNativeOverlay",
+  "ApplicableVersion": "any",
+  "IconUrl": "https://raw.githubusercontent.com/J3sven/IINACTNativeOverlay/main/Assets/icon.png",
+  "Tags": [
+    "iinact",
+    "overlay",
+    "dps",
+    "hud"
+  ]
+}
