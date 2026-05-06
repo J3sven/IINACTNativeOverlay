@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net.WebSockets;
 using System.Text;
+using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.Command;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Plugin;
@@ -24,6 +25,9 @@ public sealed class Plugin : IDalamudPlugin
     internal IPartyList PartyList { get; }
     internal ITargetManager TargetManager { get; }
     internal IPlayerState PlayerState { get; }
+    internal IClientState ClientState { get; }
+    internal ICondition Condition { get; }
+    internal IGameGui GameGui { get; }
     internal static IPluginLog Log { get; private set; } = null!;
 
     internal Configuration Configuration { get; }
@@ -51,6 +55,7 @@ public sealed class Plugin : IDalamudPlugin
     private int webSocketEventCount;
     private string webSocketStatus = "WebSocket: waiting for IINACT";
     private string? webSocketLastError;
+    private string? overlayHiddenReason;
 
     private static readonly TimeSpan SubscribeRetryInterval = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan WebSocketRetryInterval = TimeSpan.FromSeconds(2);
@@ -63,6 +68,9 @@ public sealed class Plugin : IDalamudPlugin
         IPartyList partyList,
         ITargetManager targetManager,
         IPlayerState playerState,
+        IClientState clientState,
+        ICondition condition,
+        IGameGui gameGui,
         IPluginLog pluginLog)
     {
         PluginInterface = pluginInterface;
@@ -72,6 +80,9 @@ public sealed class Plugin : IDalamudPlugin
         PartyList = partyList;
         TargetManager = targetManager;
         PlayerState = playerState;
+        ClientState = clientState;
+        Condition = condition;
+        GameGui = gameGui;
         Log = pluginLog;
 
         Configuration = PluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
@@ -134,8 +145,33 @@ public sealed class Plugin : IDalamudPlugin
         if (!Configuration.UseWebSocketTransport && !subscribed)
             TrySubscribe();
 
-        overlay.Draw();
+        overlayHiddenReason = GetOverlayHiddenReason();
+        if (overlayHiddenReason is null)
+            overlay.Draw();
+
         DrawConfigWindow();
+    }
+
+    private string? GetOverlayHiddenReason()
+    {
+        if (!Configuration.ShowDpsMeter)
+            return null;
+
+        if (!ClientState.IsLoggedIn)
+            return "Meter hidden because no character is logged in";
+
+        if (GameGui.GameUiHidden)
+            return "Meter hidden because the game UI is hidden";
+
+        if (PluginInterface.UiBuilder.CutsceneActive
+            || Condition[ConditionFlag.OccupiedInCutSceneEvent]
+            || Condition[ConditionFlag.WatchingCutscene]
+            || Condition[ConditionFlag.WatchingCutscene78])
+        {
+            return "Meter hidden because a cutscene is active";
+        }
+
+        return null;
     }
 
     private bool ReceiveIinactEvent(JObject data)
@@ -677,7 +713,7 @@ public sealed class Plugin : IDalamudPlugin
     private void DrawConnectionStatus()
     {
         ImGui.TextUnformatted(Configuration.UseWebSocketTransport ? webSocketStatus : ipcStatus);
-        ImGui.TextWrapped(overlay.Status);
+        ImGui.TextWrapped(overlayHiddenReason ?? overlay.Status);
 
         if (!ImGui.CollapsingHeader("Diagnostics##IINACTNativeOverlayDiagnostics"))
             return;
